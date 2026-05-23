@@ -85,18 +85,24 @@ struct WalkSettings {
 template <typename T, size_t DIM>
 struct WalkState {
     // constructors
-    WalkState(): totalReflectingBoundaryContribution(0.0f),
+    WalkState(): greensFn(nullptr),
+                 totalReflectingBoundaryContribution(0.0f),
                  totalSourceContribution(0.0f),
+                 firstReflectingBoundaryContribution(0.0f),
+                 firstSourceContribution(0.0f),
                  currentPt(Vector<DIM>::Zero()),
                  currentNormal(Vector<DIM>::Zero()),
                  prevDirection(Vector<DIM>::Zero()),
                  prevDistance(0.0f), throughput(1.0f),
                  walkLength(0), onReflectingBoundary(false) {}
     WalkState(const Vector<DIM>& currentPt_, const Vector<DIM>& currentNormal_,
-              const Vector<DIM>& prevDirection_, float prevDistance_,
-              float throughput_, int walkLength_, bool onReflectingBoundary_):
+              const Vector<DIM>& prevDirection_, float prevDistance_, float throughput_,
+              int walkLength_, bool onReflectingBoundary_):
+              greensFn(nullptr),
               totalReflectingBoundaryContribution(0.0f),
               totalSourceContribution(0.0f),
+            firstReflectingBoundaryContribution(0.0f),
+                firstSourceContribution(0.0f),
               currentPt(currentPt_),
               currentNormal(currentNormal_),
               prevDirection(prevDirection_),
@@ -106,8 +112,11 @@ struct WalkState {
               onReflectingBoundary(onReflectingBoundary_) {}
 
     // members
+    std::shared_ptr<GreensFnBall<DIM>> greensFn;
     T totalReflectingBoundaryContribution;
     T totalSourceContribution;
+    T firstReflectingBoundaryContribution;
+    T firstSourceContribution;
     Vector<DIM> currentPt;
     Vector<DIM> currentNormal;
     Vector<DIM> prevDirection;
@@ -363,6 +372,8 @@ struct SamplePoint {
     }
 
     // members
+    pcg32 sampler;
+    SampleStatistics<T, DIM> statistics; 
     pcg32 rng;
     Vector<DIM> pt;
     Vector<DIM> normal;
@@ -376,6 +387,484 @@ struct SamplePoint {
     float robinCoeff;                            // not populated by WoSt, but available for downstream use (e.g. BVC, RWS)
     T solution, normalDerivative, contribution;  // not populated by WoSt, but available for downstream use (e.g. BVC, RWS)
     bool estimateBoundaryNormalAligned;
+};
+
+template <typename T, size_t DIM>
+struct CachesPoint{
+   Vector<DIM> point;
+   T value = 0.0f;
+   T jacobi = 0.0f;
+   bool initialized = false;
+};
+
+template <typename T, size_t DIM>
+struct CachesSourcePoint{
+   Vector<DIM> point;
+   T jacobi = 0.0;
+//    T pdf;
+//    T contribution = 0.0;
+//    T sourceRadius;
+//    Vector<DIM> center;
+//    std::shared_ptr<GreensFnBall<DIM>> ball;
+   bool isValid = false;
+//    T radius;
+};
+
+template <typename T, size_t DIM>
+struct CachesNeumannPoint{
+   Vector<DIM> point;
+   T jacobi;
+   T radius;
+   bool isValid = false;
+};
+
+template <typename T, size_t DIM>
+struct CachesBall {
+    Vector<DIM> center;
+    T radius;
+    int index;
+    std::vector<CachesPoint<T, DIM>> points; 
+    std::vector<CachesNeumannPoint<T, DIM>> neumannPoints;  
+    std::vector<CachesSourcePoint<T, DIM>> sourcePoints;  
+    CachesBall(const Vector<DIM>& center, T radius, int index)
+        : center(center), radius(radius) , index(index){}
+
+    CachesBall(){}
+
+    // 修正点3：参数类型显式声明
+    void addPoint(const Vector<DIM>& point, T value, 
+                 const Vector<DIM>& normal,
+                 float direction_normal = 0.0f,
+                 bool isOnNeumann = false,
+                 T jacobi = 0.0f) {
+        points.push_back({point, value, normal, direction_normal, isOnNeumann, jacobi});
+    }
+
+    void addPoint(const CachesPoint<T, DIM>& point) {
+        points.push_back(point);
+    }
+
+    void addSourcePoint(const CachesSourcePoint<T, DIM>& point) {
+        sourcePoints.push_back(point);
+    }
+
+    // void addSourcePoint(const Vector<DIM>& point, T value, bool flag) {
+    //     sourcePoints.push_back({point, value, flag});
+    // }
+
+    void addNeumannPoint(const CachesNeumannPoint<T, DIM>& point) {
+        neumannPoints.push_back(point);
+    }
+
+    // void addNeumannPoint(const Vector<DIM>& point, T value, bool flag) {
+    //     neumannPoints.push_back({point, value, flag});
+    // }
+
+    bool satisfyBallCondition(const zombie::SamplePoint<T, DIM> samplePt) const {
+        Vector<DIM> point = samplePt.pt;
+        // if(samplePt.distToAbsorbingBoundary < 0.01 || samplePt.distToReflectingBoundary < 0.01){
+        //     return false;
+        // }
+        // for(int i = 0; i < sourcePoints.size(); i++){
+        //     if(sourcePoints[i].isValid){
+        //         if((samplePt.pt - sourcePoints[i].point).norm() < 1e-5){
+        //             return false;
+        //         }
+        //     }
+
+        //     if((samplePt.pt - points[i].point).norm() < 1e-5){
+        //         return false;
+        //     }
+        // }
+        double distance = (point - center).dot(point - center);
+        distance = sqrt(distance);
+        bool inside = distance <= radius;
+        return inside;
+    }
+
+    bool satisfyBallCondition2(const Vector<DIM>& point) const {
+        
+        double distance = (point - center).dot(point - center);
+        distance = sqrt(distance);
+        bool inside = distance <= 0.5 * radius;
+        return inside;
+    }
+
+    bool satisfyBallConditionDebug(const Vector<DIM>& point) const {
+        // double distance = (point - center).dot(point - center);
+        // distance = sqrt(distance);
+        // // std::cout << "POINT";
+        // // std::cout << point - center << " " << distance << std::endl;
+        // bool inside = distance <= radius;
+        // if(distance == 0){
+        //     return true;
+        // }
+        // if (inside) {
+        //     if(distance >= 0.5 * radius) {
+        //         return false;
+        //     }
+        //     return true;
+        // }
+        return true;
+    }
+
+    // double getPossionKernel(const Vector<DIM>& point, 
+    //                         int k)const {
+    //     int dim = point.size();
+    //     if(dim == 2){
+    //         double const_num = 1 / (2 * M_PI);
+    //         // 计算new_x
+    //         CachesPoint y = points[k];
+
+    //         if(point == center){
+    //             return getPossionKernelForCenter(point, k);
+    //         }
+            
+    //         Vector<DIM> new_x = (point - center) * radius * radius/ ((point - center).dot(point -center)) + center;
+
+    //         Vector<DIM> new_point = (y.point - new_x) / ((y.point - new_x).dot(y.point - new_x)) - (y.point - point) / ((y.point - point).dot(y.point - point));
+            
+    //         double dot_product = new_point.dot(y.normal);
+    //         //std::cout << "point" << new_point << " " << y.normal<<  " " << center << " " << radius << std::endl;
+    //         //std::cout  << "value2" << ((y.point - new_x) / ((y.point - new_x).dot(y.point - new_x))).dot(y.normal) << " " << ((y.point - point) / ((y.point - point).dot(y.point - point))).dot(y.normal) << std::endl;
+
+    //         return -1 * const_num * dot_product;
+    //     }else{
+    //         std::cout << "NOT IMPLEMENTED" << std::endl;
+    //         return 0;
+    //     }
+    // }
+
+    // double getPossionKernelForCenter(const Vector<DIM>& point, 
+    //                         int k)const {
+    //     int dim = point.size();
+    //     if(dim == 2){
+    //         double const_num = 1 / (2 * M_PI);
+    //         // 计算new_x
+    //         CachesPoint y = points[k];
+            
+    //         Vector<DIM> new_point = (y.point - point) / ((y.point - point).dot(y.point - point));
+    //         // std::cout << "new_point: " << new_point << std::endl;
+    //         // std::cout << "y.normal: " << y.normal << std::endl;
+    //         double dot_product = new_point.dot(y.normal);
+    //         return const_num * dot_product;
+    //     }else{
+    //         std::cout << "NOT IMPLEMENTED" << std::endl;
+    //         return 0;
+    //     }
+    // }
+
+    double getPossionKernel2(const Vector<DIM>& point, 
+                            const int k)const {
+        int dim = point.size();
+        if(dim == 2){
+            CachesPoint y = points[k];
+            return (radius * radius - ((point - center).dot(point -center))) / (2 * M_PI * radius * (y.point - point).dot(y.point - point));
+        }else if(dim == 3){
+            
+            CachesPoint y = points[k];
+            return (radius * radius - ((point - center).dot(point -center))) / (4 * M_PI * radius * (y.point - point).norm()* (y.point - point).norm()* (y.point - point).norm());
+        }else{
+            std::cout << "NOT IMPLEMENTED" << std::endl;
+            return 0;
+        }
+    }
+
+    double getPossionKernelFinal(const Vector<DIM>& point, 
+                            const int k)const {
+        int dim = point.size();
+        if(dim == 2){
+            CachesPoint y = points[k];
+            return (radius * radius - ((point - center).dot(point -center))) / ((y.point - point).dot(y.point - point));
+        }else if(dim == 3){
+            CachesPoint y = points[k];
+            return radius * (radius * radius - ((point - center).dot(point -center))) / ((y.point - point).norm()* (y.point - point).norm()* (y.point - point).norm());
+        }else{
+            std::cout << "NOT IMPLEMENTED" << std::endl;
+            return 0;
+        }
+    }
+
+    #include <stdexcept>
+    double greenFunctionPhi(double normX, int n) const {
+        
+
+        if (normX <= 0) {
+            //std::cout << "error" << normX << std::endl;
+            throw std::invalid_argument("Norm of x must be positive");
+        }
+
+        if (n == 2) {
+            return -1.0 / (2.0 * M_PI) * std::log(normX);
+        } else if (n >= 3) {
+            return 1 / (4.0 * M_PI * normX);
+        } else {
+            throw std::invalid_argument("Dimension n must be >= 2");
+        }
+    }
+
+    bool is_nan(double value) const {
+        static_assert(std::is_floating_point_v<T>, 
+                    "is_nan can only be used with floating point types");
+        return std::isnan(value);
+    }
+
+    
+
+    double greenFunctionG(const Vector<DIM>& x_0, const Vector<DIM>& y_0, const int n) const {
+        // 计算 x 和 y 的范数
+        Vector<DIM> y = y_0;
+
+        Vector<DIM> x = x_0;
+
+        if(x_0 == center){
+            // if(is_nan(greenFunctionPhi((y - x), n))){
+            //     std::cout << "green" << std::endl;
+            //     std::cout <<(y - x).norm() << std::endl;
+            // }
+            //std::cout << "case1" << std::log(radius / (y - x).norm()) / (2.0f*M_PI) << std::endl;
+            if(DIM == 2){
+                if((y - x).norm() < 1e-4){
+                    return std::log(radius / 1e-4) / (2.0f*M_PI);
+                }
+                return std::log(radius / (y - x).norm()) / (2.0f*M_PI);
+            }else if (DIM == 3){
+                return (1 / (y - x).norm()  - 1 / radius)/ (4.0f*M_PI);
+            }
+        }
+
+        Vector<DIM> x2 = (x - center) * radius * radius / ((x - center).dot((x - center))) + center;
+
+        double phi1 = (y - x).norm();
+        double phi2 = (y - x2).norm() * (x - center).norm() / (radius);
+
+        // 计算 Green 函数
+        double phiDiff = greenFunctionPhi(phi1, n);
+        double phiScaled = greenFunctionPhi(phi2, n);
+
+        
+        if(is_nan(phiDiff) || is_nan(phiScaled)){
+            std::cout << "green2" << std::endl;
+            std::cout << x_0 << " " << y_0 << std::endl;
+        }
+        //std::cout << "case2" << phiDiff - phiScaled << std::endl;
+        return phiDiff - phiScaled;
+        // float rClamp = 1e-4;
+        // float r = std::max(rClamp, (y - x).norm());
+        // //std::cout << (std::log(radius*radius - (x - center).dot(y - center)) - std::log(radius*(y - x).norm()))/(2.0f*M_PI) << " " <<phiDiff - phiScaled<<std::endl;
+        // return (std::log(radius*radius - (x - center).dot(y - center)) - std::log(radius*r))/(2.0f*M_PI);
+        // std::cout << 2 << " " << phiDiff - phiScaled << " " << phiScaled << std::endl;
+        //return phiDiff - phiScaled;
+    }
+
+    float evaluate(float r, float R) const {
+        if(DIM == 3){
+            return 1.0f/(4.0f*M_PI)*(1.0f/r - 1.0f/R);
+        }else if(DIM == 2){
+            return std::log(R/r)/(2.0f*M_PI);
+        }
+    }
+
+    float norm(float R) const{
+        if(DIM == 2){
+            return R*R/4.0f;
+        }else if(DIM == 3){
+            return R*R/6.0f;
+        }
+    }
+
+    
+
+    Vector<DIM> rejectionSampleGreensFn(const Vector<DIM>& dir, float bound,
+                                                pcg32& sampler, double & r, double & pdf, Vector<DIM>c, double  R)const  {
+        int iter = 0;
+        double rClamp= 1e-4;
+        do {
+            float u = sampler.nextFloat();
+            r = sampler.nextFloat()*R;
+            pdf = evaluate(r, R)/norm(R);
+            float pdfRadius = pdf/SphereSampler<DIM>::pdfSampleSphereUniform(r);
+            iter++;
+
+            if (u < pdfRadius/bound) {
+                break;
+            }
+
+        } while (iter < 1000);
+        if(iter > 1000){
+            std::cout << "error";
+        }
+        r = std::max(rClamp, r);
+        if (r > R) r = R/2.0f;
+
+        return c + r*dir;
+    }
+
+        // samples a point inside the ball given the direction along which to sample the point
+    Vector<DIM> sampleVolumeNew(const Vector<DIM>& dir, pcg32& sampler, double & r, double & pdf, Vector<DIM>c, float R)const  {
+        // TODO: can probably do better
+        // rejection sample radius r from pdf 4.0 * r * ln(R / r) / R^2
+        if(DIM == 3){
+            return sampleVolume3D(dir, sampler, r, pdf, c, R);
+        }
+        float bound = 1.5f/R;
+        return rejectionSampleGreensFn(dir, bound, sampler, r, pdf, c, R);
+    }
+
+    Vector<DIM> sampleVolume3D(const Vector<DIM>& dir, pcg32& sampler, double & r, double & pdf,Vector<DIM>c, float R) const {
+        // sample radius r from pdf 6.0f * r * (R - r) / R^3 using Ulrich's polar method
+        float u1 = sampler.nextFloat();
+        float u2 = sampler.nextFloat();
+        float phi = 2.0f*M_PI*u2;
+        double rClamp= 1e-4;
+
+        r = (1.0f + std::sqrt(1.0f - std::cbrt(u1*u1))*std::cos(phi))*R/2.0f;
+        r = std::max(rClamp, r);
+        if (r > R) r = R/2.0f;
+        pdf =  evaluate(r, R)/norm(R);
+
+        return c + r*dir;
+    }
+
+    double computeRayCircleIntersectionDistance(const Vector<DIM>& x, const Vector<DIM>& v) const {
+        // 确保 v 是单位向量
+        Vector<DIM> c = center; 
+        float R = radius;
+        double v_norm = v.norm();
+        if (std::abs(v_norm - 1.0) > 1e-6) {
+            throw std::invalid_argument("Direction vector v must be a unit vector");
+        }
+
+        // 确保 x 在圆内
+        double dist_x_c = (x - c).norm();
+        if (dist_x_c > R + 1e-6) {
+            throw std::invalid_argument("Point x must be inside or on the circle");
+        }
+
+        // 计算二次方程系数
+        double b = 2.0 * (x - c).dot(v);
+        double c_prime = (x - c).dot(x - c) - R * R;
+        double discriminant = b * b - 4.0 * c_prime;
+
+        // 检查判别式
+        if (discriminant < 0) {
+            throw std::runtime_error("No real intersection points (should not happen)");
+        }
+
+        // 计算 t（取非负根）
+        double t = (-b + std::sqrt(discriminant)) / 2.0;
+        
+        // 确保 t 非负
+        if (t < 0) {
+            // 尝试另一根（通常不需此步，因为射线应有正交点）
+            t = (-b - std::sqrt(discriminant)) / 2.0;
+            if (t < 0) {
+                throw std::runtime_error("No non-negative intersection distance");
+            }
+        }
+
+        return t;
+    }
+
+    std::pair<double, double> getEstimatedSolutionAndVariance(
+        const Vector<DIM>& point,
+        const Vector<DIM>& normal,
+        const zombie::PDE<T, DIM>& pde, pcg32& sampler, const zombie::GeometricQueries<DIM>& queries)const
+    {
+        double sum = 0.0;        // 贡献的和（用于均值）
+        double diffMean = 0.0;   // 运行均值
+        double diffM2 = 0.0;     // Welford's M2（平方差之和）
+        size_t point_count = 0;  // 有效点计数
+        size_t N = points.size(); // 总点数
+        //std::cout << N << std::endl;
+        // 如果点数不足，返回默认值
+        if (N <= 1) {
+           
+            return std::make_pair(0.0, 1000.0); // 解 = 0，方差 = 1000
+        }
+        // 在线计算贡献
+        for (size_t l = 0; l < N; ++l) {
+            if (std::isnan(points[l].jacobi) || std::isinf(points[l].jacobi)) {
+                continue;
+            }
+            double contrib = 0.0;
+
+            // 1. Dirichlet 边界点的贡献（Poisson 核）
+            if(DIM == 3 && abs(points[l].jacobi - 2 * radius * radius) > 1e-6){
+                std::cout << points[l].jacobi << " " << 2 * radius * radius << std::endl;
+            }
+            //std::cout << "P" << points[l].value << " " << getPossionKernel2(point, l) << " " << points[l].jacobi << std::endl;
+            // contrib += points[l].value * getPossionKernel2(point, l) * points[l].jacobi * (2.0 * M_PI);
+            contrib += points[l].value * getPossionKernelFinal(point, l);
+            //contrib += points[l].value;  
+            // 2. Neumann 点的贡献
+            if (neumannPoints[l].isValid) {
+                // if (neumannPoints[l].radius != radius) {
+                //     std::cout << "radius error" << std::endl;
+                // }
+                //std::cout << "radius error" << std::endl;
+                //std::cout << "N" << neumannPoints[l].jacobi << std::endl;
+                contrib += greenFunctionG(point, neumannPoints[l].point, DIM) * neumannPoints[l].jacobi;
+            }
+
+            // 3. 源点的贡献
+            if (sourcePoints[l].isValid) {
+                //std::cout << "radius error" << greenFunctionG(point, sourcePoints[l].point, DIM) * sourcePoints[l].jacobi << std::endl;
+                contrib += greenFunctionG(point, sourcePoints[l].point, DIM) * sourcePoints[l].jacobi;
+            }
+
+            // 使用 Welford's 算法更新均值和 M2
+            point_count += 1;
+            
+            double delta = contrib - diffMean;
+            diffMean += delta / point_count;
+            double delta2 = contrib - diffMean;
+            diffM2 += delta * delta2;
+
+            // 累积和（仅用于均值）
+            sum += contrib;
+        }
+
+        return std::make_pair(diffMean, (point_count > 1) ? diffM2 / (point_count - 1) : 0.0);
+    }
+
+    void updateBall(const Vector<DIM>& center_, T radius_) {
+        // std::cout << "new-center" << center_ << " " << radius << std::endl;
+        center = center_;
+        radius = radius_;
+    }
+
+    int getSampleCount() const {
+        return points.size();
+    }
+
+    // 修正点4：返回类型完整声明
+    std::vector<CachesPoint<T, DIM>> getPoints() const {
+        return points;
+    }
+
+    Vector<DIM> getCenter() const { return center; }
+    T getRadius() const { return radius; }
+};
+
+
+template <typename T>
+struct Edge {
+    size_t id1;  // new id of point i
+    size_t id2;  // new id of point j
+    T mean;
+    T variance;
+    int count;
+    T covariance;
+    std::vector<T> covariance_matrix;
+    size_t direction;
+};
+
+template <typename T, size_t DIM>
+struct PointData {
+    T solution;
+    T variance;
+    int count;
 };
 
 } // zombie

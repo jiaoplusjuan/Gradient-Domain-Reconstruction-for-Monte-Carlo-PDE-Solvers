@@ -38,3 +38,8 @@ build/
 build_debug/
 .vscode/
 .venv/
+
+deps/
+# Ignore generated engine solution outputs, but keep local analysis tools.
+demo/model_problems/engine/solutions/*
+!demo/model_problems/engine/solutions/compare_csv_mse_visualize.py

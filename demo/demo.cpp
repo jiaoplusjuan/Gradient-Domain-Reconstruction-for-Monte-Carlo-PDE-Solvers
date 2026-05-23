@@ -4,7 +4,8 @@
 
 #include "model_problem.h"
 #include "grid.h"
-
+#include "edges_utils.h"
+#include "process_gradient.h"
 template <size_t DIM>
 void computeDistanceInfo(const std::vector<zombie::Vector<DIM>>& solveLocations,
                          const zombie::GeometricQueries<DIM>& queries,
@@ -28,20 +29,20 @@ void createSamplePoints(const std::vector<zombie::Vector<DIM>>& solveLocations,
                         std::vector<zombie::SamplePoint<T, DIM>>& samplePts)
 {
     for (int i = 0; i < (int)solveLocations.size(); i++) {
-        if (distanceInfo[i].inValidSolveRegion) {
-            zombie::Vector<DIM> pt = solveLocations[i];
-            zombie::Vector<DIM> normal = zombie::Vector<DIM>::Zero();
-            zombie::SampleType sampleType = zombie::SampleType::InDomain;
-            zombie::EstimationQuantity estimationQuantity = zombie::EstimationQuantity::Solution;
-            float pdf = 1.0f;
-            float distToAbsorbingBoundary = distanceInfo[i].distToAbsorbingBoundary;
-            float distToReflectingBoundary = distanceInfo[i].distToReflectingBoundary;
+        zombie::Vector<DIM> pt = solveLocations[i];
+        zombie::Vector<DIM> normal = zombie::Vector<DIM>::Zero();
+        zombie::SampleType sampleType = zombie::SampleType::InDomain;
+        zombie::EstimationQuantity estimationQuantity = distanceInfo[i].inValidSolveRegion ?
+                                                        zombie::EstimationQuantity::Solution:
+                                                        zombie::EstimationQuantity::Skip;
+        float pdf = 1.0f;
+        float distToAbsorbingBoundary = distanceInfo[i].distToAbsorbingBoundary;
+        float distToReflectingBoundary = distanceInfo[i].distToReflectingBoundary;
 
-            samplePts.emplace_back(zombie::SamplePoint<T, DIM>(pt, normal, sampleType,
-                                                               estimationQuantity, pdf,
-                                                               distToAbsorbingBoundary,
-                                                               distToReflectingBoundary));
-        }
+        samplePts.emplace_back(zombie::SamplePoint<T, DIM>(pt, normal, sampleType,
+                                                           estimationQuantity, pdf,
+                                                           distToAbsorbingBoundary,
+                                                           distToReflectingBoundary));
     }
 }
 
@@ -475,6 +476,109 @@ void getSolution(const std::vector<zombie::rws::EvaluationPoint<T, DIM>>& evalPt
 }
 
 template <typename T, size_t DIM>
+void runOurs(const json& solverConfig,
+                    const zombie::GeometricQueries<DIM>& queries,
+                    const zombie::PDE<T, DIM>& pde,
+                    bool solveDoubleSided,
+                    std::vector<zombie::SamplePoint<T, DIM>>& samplePts,
+                    std::vector<zombie::CachesBall<T, DIM>>& cachesBalls)
+{
+    // load config settings
+    const float epsilonShellForAbsorbingBoundary = getOptional<float>(solverConfig, "epsilonShellForAbsorbingBoundary", 1e-3f);
+    const float epsilonShellForReflectingBoundary = getOptional<float>(solverConfig, "epsilonShellForReflectingBoundary", 1e-3f);
+    const float silhouettePrecision = getOptional<float>(solverConfig, "silhouettePrecision", 1e-3f);
+    const float russianRouletteThreshold = getOptional<float>(solverConfig, "russianRouletteThreshold", 0.0f);
+    const float splittingThreshold = getOptional<float>(solverConfig, "splittingThreshold", std::numeric_limits<float>::max());
+
+    const int nWalks = getOptional<int>(solverConfig, "nWalks", 128);
+    const int maxWalkLength = getOptional<int>(solverConfig, "maxWalkLength", 1024);
+    const int stepsBeforeApplyingTikhonov = getOptional<int>(solverConfig, "stepsBeforeApplyingTikhonov", 0);
+    const int stepsBeforeUsingMaximalSpheres = getOptional<int>(solverConfig, "stepsBeforeUsingMaximalSpheres", maxWalkLength);
+
+    const bool disableGradientControlVariates = getOptional<bool>(solverConfig, "disableGradientControlVariates", false);
+    const bool disableGradientAntitheticVariates = getOptional<bool>(solverConfig, "disableGradientAntitheticVariates", false);
+    const bool useCosineSamplingForDirectionalDerivatives = getOptional<bool>(solverConfig, "useCosineSamplingForDirectionalDerivatives", false);
+    const bool ignoreAbsorbingBoundaryContribution = getOptional<bool>(solverConfig, "ignoreAbsorbingBoundaryContribution", false);
+    const bool ignoreReflectingBoundaryContribution = getOptional<bool>(solverConfig, "ignoreReflectingBoundaryContribution", false);
+    const bool ignoreSourceContribution = getOptional<bool>(solverConfig, "ignoreSourceContribution", false);
+    const bool printLogs = getOptional<bool>(solverConfig, "printLogs", false);
+    const bool runSingleThreaded = getOptional<bool>(solverConfig, "runSingleThreaded", false);
+
+    // initialize solver and estimate solution
+    ProgressBar pb(samplePts.size());
+    std::function<void(int, int)> reportProgress = getReportProgressCallback(pb);
+
+    zombie::WalkSettings walkSettings(epsilonShellForAbsorbingBoundary,
+                                      epsilonShellForReflectingBoundary,
+                                      silhouettePrecision, russianRouletteThreshold,
+                                      splittingThreshold, maxWalkLength,
+                                      stepsBeforeApplyingTikhonov,
+                                      stepsBeforeUsingMaximalSpheres,
+                                      solveDoubleSided,
+                                      !disableGradientControlVariates,
+                                      !disableGradientAntitheticVariates,
+                                      useCosineSamplingForDirectionalDerivatives,
+                                      ignoreAbsorbingBoundaryContribution,
+                                      ignoreReflectingBoundaryContribution,
+                                      ignoreSourceContribution, printLogs);
+    std::vector<int> nWalksVector(samplePts.size(), nWalks);
+    zombie::CachesBallMethod<T, DIM> cachesBallMethods(queries);
+    cachesBallMethods.solve(pde, walkSettings, nWalksVector, samplePts, cachesBalls, runSingleThreaded, reportProgress);
+    pb.finish();
+}
+
+template <typename T, size_t DIM>
+void getSolutionOursandGradient(
+    const std::vector<zombie::SamplePoint<T, DIM>>& samplePts,
+    std::vector<T>& required_solution,
+    const std::vector<zombie::CachesBall<T, DIM>>& cachesBalls,
+    const std::vector<zombie::Vector<DIM>>& solveLocations,
+    const zombie::PDE<T, DIM>& pde,
+    size_t gridSize, bool solve_local, const std::string& solve_slice,float solve_slice_value, int neighbors_radius = 1,
+    bool debug = true, double tol_for_cg = 1e-10, int smooth_radius = 3, std::vector<std::vector<int>> neighbors = {}, bool solve_irregular = false,  bool useMultithreading = true)
+{
+    using namespace std::chrono;
+    auto total_start = high_resolution_clock::now();
+
+        auto [valid_solution, edges] = computeValidSolutionAndEdges<T, DIM>(
+        samplePts, cachesBalls, pde, gridSize, solve_local, solve_slice, debug, useMultithreading, neighbors_radius, smooth_radius);
+
+        // Step 6: Poisson 求解
+        auto t6 = high_resolution_clock::now();
+        zombie::GradientSolver<T, DIM> solver;
+        solver.build_matrix(valid_solution, edges);
+        solver.build_v(valid_solution, edges);
+        auto new_valid_solution = solver.solve_poisson(valid_solution, edges, debug, 10000, tol_for_cg);
+
+        if (debug) {
+            auto ms = duration_cast<microseconds>(high_resolution_clock::now() - t6).count() / 1000.0;
+            std::cout << "Step 6: solve_poisson took " << ms << " ms\n";
+        }
+
+        // 映射回原网格（重建 oldToNew，和前面一致）
+        std::vector<size_t> oldToNew(samplePts.size(), std::numeric_limits<size_t>::max());
+        size_t cnt = 0;
+        for (size_t i = 0; i < samplePts.size(); ++i) {
+            if (samplePts[i].estimationQuantity != zombie::EstimationQuantity::Skip) {
+                oldToNew[i] = cnt++;
+            }
+        }
+
+        required_solution.assign(samplePts.size(), T(0));
+        for (size_t i = 0; i < samplePts.size(); ++i) {
+            if (oldToNew[i] != std::numeric_limits<size_t>::max()) {
+                required_solution[i] = new_valid_solution[oldToNew[i]].solution;
+            }
+        }
+
+        if (debug) {
+            auto total_ms = duration_cast<microseconds>(high_resolution_clock::now() - total_start).count() / 1000.0;
+            std::cout << "getSolutionOursandGradient TOTAL: " << total_ms << " ms\n";
+        }
+    
+}
+
+template <typename T, size_t DIM>
 void runSolver(const std::string& solverType, const json& solverConfig,
                const std::vector<zombie::Vector<DIM>>& absorbingBoundaryPositions,
                const std::vector<zombie::Vectori<DIM>>& absorbingBoundaryIndices,
@@ -484,7 +588,7 @@ void runSolver(const std::string& solverType, const json& solverConfig,
                const zombie::PDE<T, DIM>& pde, bool solveDoubleSided,
                const std::vector<zombie::Vector<DIM>>& solveLocations,
                const std::vector<DistanceInfo>& distanceInfo,
-               std::vector<T>& solution)
+               std::vector<T>& solution, size_t gridRes)
 {
     if (solverType == "wos") {
         // create sample points to estimate solution at
@@ -537,6 +641,27 @@ void runSolver(const std::string& solverType, const json& solverConfig,
         // extract solution from evaluation points
         getSolution<T, DIM>(evalPts, sampleCounts, solution);
 
+    }else if (solverType == "gdrwos") {  
+        // create sample points to estimate solution at
+        std::vector<zombie::SamplePoint<T, DIM>> samplePts;
+        std::vector<zombie::CachesBall<T, DIM>> cachesBalls;
+        createSamplePoints<T, DIM>(solveLocations, distanceInfo, samplePts);
+
+        // run ours with timing
+        auto run_ours_start = std::chrono::high_resolution_clock::now();
+        runOurs<T, DIM>(solverConfig, queries, pde, solveDoubleSided, samplePts, cachesBalls);
+        bool debug = false;
+        if (debug) {
+            auto run_ours_end = std::chrono::high_resolution_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::microseconds>(run_ours_end - run_ours_start).count() / 1000.0;
+            std::cout << "runOurs took " << duration << " ms" << std::endl;
+        }
+        bool solve_local = false;
+        std::string solve_slice = "1";
+        float solve_slice_value = 1;
+
+        // extract solution from sample points
+        getSolutionOursandGradient<T, DIM>(samplePts, solution, cachesBalls, solveLocations, pde, gridRes, solve_local, solve_slice, solve_slice_value);
     } else {
         std::cerr << "Unknown solver type: " << solverType << std::endl;
         exit(EXIT_FAILURE);
@@ -561,6 +686,7 @@ int runDemo(const json& config)
     const zombie::GeometricQueries<2>& queries = modelProblem.getGeometricQueries();
     bool solveDoubleSided = modelProblem.solveDoubleSided();
     bool solveExterior = modelProblem.solveExterior();
+    int gridRes = getRequired<int>(outputConfig, "gridRes");
 
     // create solve locations on a grid for this demo
     std::vector<Vector2> solveLocations;
@@ -592,7 +718,7 @@ int runDemo(const json& config)
                         invertedAbsorbingBoundaryPositions, absorbingBoundaryIndices,
                         invertedReflectingBoundaryPositions, reflectingBoundaryIndices,
                         queriesInvertedDomain, pdeInvertedDomain, solveDoubleSided,
-                        invertedSolveLocations, distanceInfoInvertedDomain, solution);
+                        invertedSolveLocations, distanceInfoInvertedDomain, solution, gridRes);
 
         // map the solution values back to the exterior domain
         for (int i = 0; i < nSolveLocations; i++) {
@@ -609,8 +735,13 @@ int runDemo(const json& config)
                         absorbingBoundaryPositions, absorbingBoundaryIndices,
                         reflectingBoundaryPositions, reflectingBoundaryIndices,
                         queries, pde, solveDoubleSided, solveLocations,
-                        distanceInfo, solution);
+                        distanceInfo, solution, gridRes);
     }
+
+    // save CSV file
+    std::string csvFilename = getOptional<std::string>(outputConfig, "csvFilename", "solution.csv");
+    csvFilename = zombieDirectoryPath.string() +"/" +  csvFilename;
+    saveSolutionToCSV<T>(solution, solveLocations, csvFilename);
 
     // save the solution to disk
     saveGridValues<T>(outputConfig, zombieDirectoryPath.string(), distanceInfo, solution);
@@ -633,12 +764,12 @@ int main(int argc, const char *argv[])
     json config = json::parse(configFile);
     const json modelProblemConfig = getRequired<json>(config, "modelProblem");
     const int channels = getOptional<int>(modelProblemConfig, "channels", 1);
-    if (channels == 1) {
-        return runDemo<float>(config);
+    // if (channels == 1) {
+    return runDemo<float>(config);
 
-    } else if (channels == 4) {
-        return runDemo<Array4>(config);
-    }
+    // } else if (channels == 4) {
+    //     return runDemo<Array4>(config);
+    // }
 
     std::cerr << "C++ basic_2d demo only supports channels = 1 or channels = 4" << std::endl;
     return EXIT_FAILURE;

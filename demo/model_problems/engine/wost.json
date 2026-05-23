@@ -1,7 +1,7 @@
 {
     "solverType": "wost",
     "solver": {
-        "nWalks": 128,
+        "nWalks": 4096,
         "maxWalkLength": 1024,
         "epsilonShellForAbsorbingBoundary": 1e-3,
         "epsilonShellForReflectingBoundary": 1e-3,
@@ -32,6 +32,7 @@
         "saveColormapped": true,
         "colormap": "turbo",
         "colormapMinVal": 0.0,
-        "colormapMaxVal": 1.1
+        "colormapMaxVal": 1.1,
+        "csvFilename": "demo/model_problems/engine/solutions/wost.csv"
     }
 }

@@ -91,3 +91,27 @@ void saveGridValues(const json& config, std::string directoryPath,
         }
     }
 }
+
+template <typename T>
+void saveSolutionToCSV(const std::vector<T>& solution, const std::vector<Vector2>& solveLocations, const std::string& filename) {
+    std::ofstream csvFile(filename);
+    if (!csvFile.is_open()) {
+        std::cerr << "Error: Unable to open file " << filename << " for writing." << std::endl;
+        return;
+    }
+    
+    // 写入CSV头部
+    csvFile << "x,y,solution_value" << std::endl;
+    
+    // 写入数据
+    for (size_t i = 0; i < solution.size(); ++i) {
+        if (i < solveLocations.size()) { // 确保有对应的位置信息
+            csvFile << solveLocations[i][0] << "," 
+                    << solveLocations[i][1] << "," 
+                    << solution[i] << std::endl;
+        }
+    }
+    
+    csvFile.close();
+    std::cout << "Solution saved to CSV file: " << filename << std::endl;
+}
