@@ -1,0 +1,15 @@
+[submodule "deps/pcg32"]
+	path = deps/pcg32
+	url = https://github.com/wjakob/pcg32.git
+[submodule "deps/nanoflann"]
+	path = deps/nanoflann
+	url = https://github.com/jlblancoc/nanoflann.git
+[submodule "deps/tbb"]
+	path = deps/tbb
+	url = https://github.com/uxlfoundation/oneTBB.git
+[submodule "deps/nanobind"]
+	path = deps/nanobind
+	url = https://github.com/wjakob/nanobind.git
+[submodule "deps/fcpw"]
+	path = deps/fcpw
+	url = https://github.com/rohan-sawhney/fcpw.git
