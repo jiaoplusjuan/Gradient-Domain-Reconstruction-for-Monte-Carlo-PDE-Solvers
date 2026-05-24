@@ -1,7 +1,7 @@
 {
     "solverType": "gdrwos",
     "solver": {
-        "nWalks": 4,
+        "nWalks": 128,
         "maxWalkLength": 1024,
         "epsilonShellForAbsorbingBoundary": 1e-3,
         "epsilonShellForReflectingBoundary": 1e-3,

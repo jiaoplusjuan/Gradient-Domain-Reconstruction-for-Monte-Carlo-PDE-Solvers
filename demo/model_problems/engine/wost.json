@@ -1,15 +1,15 @@
 {
     "solverType": "wost",
     "solver": {
-        "nWalks": 4096,
+        "nWalks": 65536,
         "maxWalkLength": 1024,
         "epsilonShellForAbsorbingBoundary": 1e-3,
         "epsilonShellForReflectingBoundary": 1e-3,
         "russianRouletteThreshold": 0.99,
         "splittingThreshold": 1.5,
         "ignoreAbsorbingBoundaryContribution": false,
-        "ignoreReflectingBoundaryContribution": true,
-        "ignoreSourceContribution": true
+        "ignoreReflectingBoundaryContribution": false,
+        "ignoreSourceContribution": false
     },
     "modelProblem": {
         "geometry": "demo/model_problems/engine/data/geometry.obj",

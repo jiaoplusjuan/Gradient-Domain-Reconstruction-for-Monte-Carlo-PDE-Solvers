@@ -151,12 +151,9 @@ void getSolution(const std::vector<DistanceInfo>& distanceInfo,
                  const std::vector<zombie::SampleStatistics<T, DIM>>& sampleStatistics,
                  std::vector<T>& solution)
 {
-    solution.resize(distanceInfo.size(), T(0.0f));
-    int counter = 0;
-    for (int i = 0; i < (int)distanceInfo.size(); i++) {
-        if (distanceInfo[i].inValidSolveRegion) {
-            solution[i] = sampleStatistics[counter++].getEstimatedSolution();
-        }
+    solution.resize(sampleStatistics.size(), T(0.0f));
+    for (int i = 0; i < (int)sampleStatistics.size(); i++) {
+        solution[i] = sampleStatistics[i].getEstimatedSolution();
     }
 }
 
@@ -534,14 +531,14 @@ void getSolutionOursandGradient(
     const std::vector<zombie::CachesBall<T, DIM>>& cachesBalls,
     const std::vector<zombie::Vector<DIM>>& solveLocations,
     const zombie::PDE<T, DIM>& pde,
-    size_t gridSize, bool solve_local, const std::string& solve_slice,float solve_slice_value, int neighbors_radius = 1,
-    bool debug = true, double tol_for_cg = 1e-10, int smooth_radius = 3, std::vector<std::vector<int>> neighbors = {}, bool solve_irregular = false,  bool useMultithreading = true)
+    size_t gridSize, int neighbors_radius = 1,
+    bool debug = true, double tol_for_cg = 1e-16, int smooth_radius = 3, std::vector<std::vector<int>> neighbors = {}, bool solve_irregular = false,  bool useMultithreading = true)
 {
     using namespace std::chrono;
     auto total_start = high_resolution_clock::now();
 
         auto [valid_solution, edges] = computeValidSolutionAndEdges<T, DIM>(
-        samplePts, cachesBalls, pde, gridSize, solve_local, solve_slice, debug, useMultithreading, neighbors_radius, smooth_radius);
+        samplePts, cachesBalls, pde, gridSize, debug, useMultithreading, neighbors_radius, smooth_radius);
 
         // Step 6: Poisson 求解
         auto t6 = high_resolution_clock::now();
@@ -656,12 +653,9 @@ void runSolver(const std::string& solverType, const json& solverConfig,
             auto duration = std::chrono::duration_cast<std::chrono::microseconds>(run_ours_end - run_ours_start).count() / 1000.0;
             std::cout << "runOurs took " << duration << " ms" << std::endl;
         }
-        bool solve_local = false;
-        std::string solve_slice = "1";
-        float solve_slice_value = 1;
 
         // extract solution from sample points
-        getSolutionOursandGradient<T, DIM>(samplePts, solution, cachesBalls, solveLocations, pde, gridRes, solve_local, solve_slice, solve_slice_value);
+        getSolutionOursandGradient<T, DIM>(samplePts, solution, cachesBalls, solveLocations, pde, gridRes);
     } else {
         std::cerr << "Unknown solver type: " << solverType << std::endl;
         exit(EXIT_FAILURE);

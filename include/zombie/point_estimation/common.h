@@ -448,34 +448,12 @@ struct CachesBall {
         sourcePoints.push_back(point);
     }
 
-    // void addSourcePoint(const Vector<DIM>& point, T value, bool flag) {
-    //     sourcePoints.push_back({point, value, flag});
-    // }
-
     void addNeumannPoint(const CachesNeumannPoint<T, DIM>& point) {
         neumannPoints.push_back(point);
     }
 
-    // void addNeumannPoint(const Vector<DIM>& point, T value, bool flag) {
-    //     neumannPoints.push_back({point, value, flag});
-    // }
-
     bool satisfyBallCondition(const zombie::SamplePoint<T, DIM> samplePt) const {
         Vector<DIM> point = samplePt.pt;
-        // if(samplePt.distToAbsorbingBoundary < 0.01 || samplePt.distToReflectingBoundary < 0.01){
-        //     return false;
-        // }
-        // for(int i = 0; i < sourcePoints.size(); i++){
-        //     if(sourcePoints[i].isValid){
-        //         if((samplePt.pt - sourcePoints[i].point).norm() < 1e-5){
-        //             return false;
-        //         }
-        //     }
-
-        //     if((samplePt.pt - points[i].point).norm() < 1e-5){
-        //         return false;
-        //     }
-        // }
         double distance = (point - center).dot(point - center);
         distance = sqrt(distance);
         bool inside = distance <= radius;
@@ -489,70 +467,6 @@ struct CachesBall {
         bool inside = distance <= 0.5 * radius;
         return inside;
     }
-
-    bool satisfyBallConditionDebug(const Vector<DIM>& point) const {
-        // double distance = (point - center).dot(point - center);
-        // distance = sqrt(distance);
-        // // std::cout << "POINT";
-        // // std::cout << point - center << " " << distance << std::endl;
-        // bool inside = distance <= radius;
-        // if(distance == 0){
-        //     return true;
-        // }
-        // if (inside) {
-        //     if(distance >= 0.5 * radius) {
-        //         return false;
-        //     }
-        //     return true;
-        // }
-        return true;
-    }
-
-    // double getPossionKernel(const Vector<DIM>& point, 
-    //                         int k)const {
-    //     int dim = point.size();
-    //     if(dim == 2){
-    //         double const_num = 1 / (2 * M_PI);
-    //         // 计算new_x
-    //         CachesPoint y = points[k];
-
-    //         if(point == center){
-    //             return getPossionKernelForCenter(point, k);
-    //         }
-            
-    //         Vector<DIM> new_x = (point - center) * radius * radius/ ((point - center).dot(point -center)) + center;
-
-    //         Vector<DIM> new_point = (y.point - new_x) / ((y.point - new_x).dot(y.point - new_x)) - (y.point - point) / ((y.point - point).dot(y.point - point));
-            
-    //         double dot_product = new_point.dot(y.normal);
-    //         //std::cout << "point" << new_point << " " << y.normal<<  " " << center << " " << radius << std::endl;
-    //         //std::cout  << "value2" << ((y.point - new_x) / ((y.point - new_x).dot(y.point - new_x))).dot(y.normal) << " " << ((y.point - point) / ((y.point - point).dot(y.point - point))).dot(y.normal) << std::endl;
-
-    //         return -1 * const_num * dot_product;
-    //     }else{
-    //         std::cout << "NOT IMPLEMENTED" << std::endl;
-    //         return 0;
-    //     }
-    // }
-
-    // double getPossionKernelForCenter(const Vector<DIM>& point, 
-    //                         int k)const {
-    //     int dim = point.size();
-    //     if(dim == 2){
-    //         double const_num = 1 / (2 * M_PI);
-    //         // 计算new_x
-    //         CachesPoint y = points[k];
-            
-    //         Vector<DIM> new_point = (y.point - point) / ((y.point - point).dot(y.point - point));
-    //         // std::cout << "new_point: " << new_point << std::endl;
-    //         // std::cout << "y.normal: " << y.normal << std::endl;
-    //         double dot_product = new_point.dot(y.normal);
-    //         return const_num * dot_product;
-    //     }else{
-    //         std::cout << "NOT IMPLEMENTED" << std::endl;
-    //         return 0;
-    //     }
-    // }
 
     double getPossionKernel2(const Vector<DIM>& point, 
                             const int k)const {
@@ -618,11 +532,6 @@ struct CachesBall {
         Vector<DIM> x = x_0;
 
         if(x_0 == center){
-            // if(is_nan(greenFunctionPhi((y - x), n))){
-            //     std::cout << "green" << std::endl;
-            //     std::cout <<(y - x).norm() << std::endl;
-            // }
-            //std::cout << "case1" << std::log(radius / (y - x).norm()) / (2.0f*M_PI) << std::endl;
             if(DIM == 2){
                 if((y - x).norm() < 1e-4){
                     return std::log(radius / 1e-4) / (2.0f*M_PI);
@@ -647,14 +556,7 @@ struct CachesBall {
             std::cout << "green2" << std::endl;
             std::cout << x_0 << " " << y_0 << std::endl;
         }
-        //std::cout << "case2" << phiDiff - phiScaled << std::endl;
         return phiDiff - phiScaled;
-        // float rClamp = 1e-4;
-        // float r = std::max(rClamp, (y - x).norm());
-        // //std::cout << (std::log(radius*radius - (x - center).dot(y - center)) - std::log(radius*(y - x).norm()))/(2.0f*M_PI) << " " <<phiDiff - phiScaled<<std::endl;
-        // return (std::log(radius*radius - (x - center).dot(y - center)) - std::log(radius*r))/(2.0f*M_PI);
-        // std::cout << 2 << " " << phiDiff - phiScaled << " " << phiScaled << std::endl;
-        //return phiDiff - phiScaled;
     }
 
     float evaluate(float r, float R) const {
@@ -799,11 +701,6 @@ struct CachesBall {
             //contrib += points[l].value;  
             // 2. Neumann 点的贡献
             if (neumannPoints[l].isValid) {
-                // if (neumannPoints[l].radius != radius) {
-                //     std::cout << "radius error" << std::endl;
-                // }
-                //std::cout << "radius error" << std::endl;
-                //std::cout << "N" << neumannPoints[l].jacobi << std::endl;
                 contrib += greenFunctionG(point, neumannPoints[l].point, DIM) * neumannPoints[l].jacobi;
             }
 
